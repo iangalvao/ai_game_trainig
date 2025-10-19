@@ -1,0 +1,52 @@
+# --- Python basics ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# --- Environments ---
+.venv/
+env/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Build / Dist / Metadata ---
+build/
+dist/
+*.egg-info/
+*.egg
+MANIFEST
+
+# --- IDE / Editors ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# --- Logs & outputs ---
+*.log
+logs/
+mlruns/
+wandb/
+checkpoints/
+outputs/
+tmp/
+.cache/
+.env
+
+# --- Training Artifacts ---
+*.ckpt
+*.pt
+*.pth
+*.zip
+*.h5
+
+# --- Notebooks ---
+*.ipynb
+
+# --- Data ---
+data/
+datasets/

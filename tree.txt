@@ -1,0 +1,35 @@
+game-rl/
+├─ envs/
+│  ├─ core/
+│  │  ├─ mechanics.py
+│  │  ├─ generation.py
+│  │  └─ rewards.py
+│  ├─ wrappers.py
+│  ├─ my_game_env.py
+│  ├─ registry.py
+│  └─ assets/
+├─ agents/
+│  ├─ sb3_runner.py
+│  └─ policies/
+├─ configs/
+│  ├─ env.yaml
+│  ├─ train.yaml
+│  └─ curriculum.yaml
+├─ scripts/
+│  ├─ train.py
+│  ├─ eval.py
+│  └─ record_video.py
+├─ tracking/
+│  └─ mlflow_setup.py
+├─ tests/
+│  ├─ test_env_step.py
+│  ├─ test_rewards.py
+│  ├─ test_generation.py
+│  └─ test_wrappers.py
+├─ docker/
+│  ├─ Dockerfile
+│  └─ docker-compose.yaml
+├─ Makefile
+├─ requirements.txt
+├─ README.md
+└─ LICENSE

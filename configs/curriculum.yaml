@@ -1,0 +1,16 @@
+
+stages:
+  - name: "easy_global"
+    until_success_rate: 0.85
+    env_overrides: { H: 7, W: 7, n_crates: 0, n_hazards: 0, view: "global" }
+  - name: "med_global"
+    until_success_rate: 0.85
+    env_overrides: { H: 9, W: 9, n_crates: 1, n_hazards: 0, view: "global" }
+  - name: "hard_ego"
+    until_success_rate: 0.80
+    env_overrides: { H: 11, W: 11, n_crates: 2, n_hazards: 1, view: "egocentric", view_size: 11 }
+  - name: "expert_ego_portals"
+    until_success_rate: 0.75
+    env_overrides: { H: 13, W: 13, n_crates: 3, n_hazards: 2, portals: true, view: "egocentric" }
+
+
