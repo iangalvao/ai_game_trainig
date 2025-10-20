@@ -19,3 +19,9 @@ train:
 
 eval:
 	$(PY) -m scripts.eval checkpoints/model.zip || true
+
+api:
+	python -m scripts.extract_api envs --mode sig-docs
+
+record:
+	$(PY) -m scripts.record_video

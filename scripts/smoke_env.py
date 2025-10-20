@@ -1,3 +1,4 @@
+import numpy as np
 from envs.registry import register_env
 import gymnasium as gym
 

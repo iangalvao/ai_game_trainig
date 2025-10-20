@@ -15,22 +15,3 @@ algo:
   n_epochs: 4
 eval_every_steps: 50_000
 save_every_steps: 100_000
-
-Makefile (lean)
-PY=python
-
-setup:
-\t$(PY) -m venv .venv && . .venv/bin/activate && pip install -U pip && pip install -r requirements.txt
-
-train:
-\t$(PY) scripts/train.py
-
-eval:
-\t$(PY) scripts/eval.py checkpoints/model.zip
-
-test:
-\tpytest -q
-
-fmt:
-\truff format . && ruff check --fix .
-

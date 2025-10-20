@@ -76,6 +76,137 @@ def log(msg: str, *, level: str = "INFO", verbose: int = 0) -> None:
         print(f"[{level}] {msg}")
 
 
+
+# --- Diff detection & application -------------------------------------------
+
+def buffer_looks_like_unified_diff(buf: list[str]) -> bool:
+    """Heuristic: detect unified diff hunks in a captured buffer."""
+    for raw in buf:
+        s = raw.lstrip()
+        if not s:
+            continue
+        if s.startswith("@@"):
+            return True
+        if s.startswith("--- ") or s.startswith("+++ ") or s.startswith("diff --git"):
+            return True
+        # If most first non-empty lines start with +/-/space it might be a hunk fragment
+        if s[0] in {"+", "-", " "}:
+            # not definitive, but good enough if we see a few such lines
+            return True
+        break
+    return False
+
+def parse_unified_diff_blocks(diff_lines: list[str]) -> list[tuple[list[str], list[str]]]:
+    """
+    Parse a minimal unified-diff text into blocks of (old_lines, new_lines).
+    Each block is bounded by a line beginning with '@@'.
+    Inside a block:
+      ' ' prefix -> same line in both old/new
+      '-' prefix -> present in old, removed in new
+      '+' prefix -> present in new, absent in old
+
+    LLM robustness:
+      - Lines that are purely blank *without* a prefix are ignored.
+      - Trailing blank lines (exact '\\n') at the end of blocks are trimmed.
+    """
+    blocks: list[tuple[list[str], list[str]]] = []
+    i = 0
+    n = len(diff_lines)
+
+    def _trim_trailing_blanks(lines: list[str]) -> None:
+        while lines and lines[-1] == "\n":
+            lines.pop()
+
+    while i < n:
+        if diff_lines[i].lstrip().startswith("@@"):
+            i += 1
+            old: list[str] = []
+            new: list[str] = []
+            while i < n and not diff_lines[i].lstrip().startswith("@@"):
+                line = diff_lines[i]
+
+                # Ignore naked blank lines (no prefix). These come from LLM formatting.
+                if line.strip() == "":
+                    i += 1
+                    continue
+
+                # Normal unified-diff prefixes
+                if line.startswith(" "):
+                    old.append(line[1:])
+                    new.append(line[1:])
+                elif line.startswith("-"):
+                    old.append(line[1:])
+                elif line.startswith("+"):
+                    new.append(line[1:])
+                else:
+                    # Fallback: treat as context if we ever get a non-prefixed, non-blank line
+                    old.append(line)
+                    new.append(line)
+                i += 1
+
+            # Trim trailing pure blank lines added by formatting
+            _trim_trailing_blanks(old)
+            _trim_trailing_blanks(new)
+
+            blocks.append((old, new))
+        else:
+            i += 1
+    return blocks
+
+def _find_sublist(hay: list[str], needle: list[str], start: int = 0) -> int:
+    """Return first index where hay[start:] begins with needle, else -1."""
+    # Simple sliding-window scan is fine for code-size hunks.
+    max_i = len(hay) - len(needle)
+    i = start
+    while i <= max_i:
+        print ("\n\n$$$$$$$$$$$$$$$$$$ HAY\n\n",hay[i:i + len(needle)],"\n\n$$$$$$$$$$$$$$$$$$ NEEDLE\n\n", needle)
+        if hay[i:i + len(needle)] == needle:
+            return i
+        i += 1
+    return -1
+
+
+def apply_unified_diff_text(
+    orig_lines: list[str],
+    diff_lines: list[str],
+    *,
+    path: Path | None = None,
+    verbose: int = 0,
+) -> tuple[list[str], dict]:
+    """
+    Apply unified-diff hunks to a list of original file lines.
+    Returns (new_lines, stats).
+    """
+    blocks = parse_unified_diff_blocks(diff_lines)
+    stats = {"hunks": len(blocks), "applied": 0, "failed": 0}
+
+    # Work on a copy we mutate
+    out = list(orig_lines)
+    cursor = 0  # moving start index to avoid re-matching earlier content
+
+    for (old_block, new_block) in blocks:
+        if not old_block and not new_block:
+            # degenerate; ignore
+            continue
+        pos = _find_sublist(out, old_block, start=cursor)
+        if pos < 0:
+            # Try from beginning once (sometimes context shifts earlier)
+            pos = _find_sublist(out, old_block, start=0)
+        if pos < 0:
+            log(f"Hunk did not match in '{path or '<buffer>'}' — skipping this hunk.", level="WARN", verbose=verbose)
+            log(f"Failed Hunks:\n*************\n{old_block}\n**************\n")
+            stats["failed"] += 1
+            continue
+
+        # Replace old_block with new_block
+        out[pos:pos + len(old_block)] = new_block
+        stats["applied"] += 1
+
+        # Advance cursor to end of just-inserted block to maintain order
+        cursor = pos + len(new_block)
+
+    return out, stats
+
 def write_file(
     path: Path,
     content_lines: List[str],
@@ -85,7 +216,7 @@ def write_file(
     encoding: str,
     verbose: int,
 ) -> str:
-    """Write content_lines to path based on behavior. Returns a status code."""
+    """(Unchanged) Write raw content_lines to path."""
     exists_before = path.exists()
     if not exists_before and not create_missing:
         log(f"Skipping '{path}' — file does not exist.", level="WARN", verbose=verbose)
@@ -108,6 +239,79 @@ def write_file(
         return "error"
 
 
+def write_or_patch_file(
+    path: Path,
+    content_lines: List[str],
+    *,
+    create_missing: bool,
+    dry_run: bool,
+    encoding: str,
+    verbose: int,
+) -> tuple[str, dict]:
+    """
+    If buffer looks like unified diff hunks, apply patch to existing file.
+    Otherwise, write as-is (same semantics as write_file).
+
+    Returns (status, meta) where meta may include:
+      {"is_diff": bool, "hunks": int, "applied": int, "failed": int}
+    """
+    is_diff = buffer_looks_like_unified_diff(content_lines)
+
+    if not is_diff:
+        status = write_file(
+            path, content_lines,
+            create_missing=create_missing, dry_run=dry_run,
+            encoding=encoding, verbose=verbose,
+        )
+        return status, {"is_diff": False}
+
+    # DIFF path
+    if not path.exists():
+        if not create_missing:
+            log(f"Skipping diff for '{path}' — file does not exist.", level="WARN", verbose=verbose)
+            return "skipped-missing", {"is_diff": True, "hunks": 0, "applied": 0, "failed": 0}
+        else:
+            log(f"Cannot apply diff to new file '{path}'. Creating file with diff content verbatim.", level="WARN", verbose=verbose)
+            status = write_file(
+                path, content_lines,
+                create_missing=True, dry_run=dry_run,
+                encoding=encoding, verbose=verbose,
+            )
+            return status, {"is_diff": True, "hunks": 0, "applied": 0, "failed": 0}
+
+    try:
+        orig_text = path.read_text(encoding=encoding)
+    except OSError as e:
+        log(f"Failed reading '{path}': {e}", level="ERROR", verbose=verbose)
+        return "error", {"is_diff": True, "hunks": 0, "applied": 0, "failed": 0}
+
+    new_lines, patch_stats = apply_unified_diff_text(
+        orig_text.splitlines(keepends=True),
+        content_lines,
+        path=path, verbose=verbose,
+    )
+    hunks = patch_stats.get("hunks", 0)
+    applied = patch_stats.get("applied", 0)
+    failed = patch_stats.get("failed", 0)
+
+    log(
+        f"Patch for '{path}': {applied}/{hunks} hunks applied, {failed} failed.",
+        level=("WARN" if failed else "INFO"),
+        verbose=verbose,
+    )
+
+    if dry_run:
+        log(f"[DRY-RUN] Would update '{path}' after patch (lines: {len(new_lines)})", level="INFO", verbose=verbose)
+        return "dry-update", {"is_diff": True, "hunks": hunks, "applied": applied, "failed": failed}
+
+    try:
+        path.write_text("".join(new_lines), encoding=encoding)
+        return "updated", {"is_diff": True, "hunks": hunks, "applied": applied, "failed": failed}
+    except OSError as e:
+        log(f"Failed writing patched '{path}': {e}", level="ERROR", verbose=verbose)
+        return "error", {"is_diff": True, "hunks": hunks, "applied": applied, "failed": failed}
+
+
 def process_markdown_mode(
     lines: List[str],
     base_dir: Path,
@@ -128,7 +332,10 @@ def process_markdown_mode(
     stats = {
         "headers": 0, "written": 0, "created": 0, "updated": 0,
         "dry_created": 0, "dry_updated": 0, "skipped_missing": 0, "errors": 0,
+        # new:
+        "diff_files": 0, "diff_hunks": 0, "diff_applied": 0, "diff_failed": 0,
     }
+
 
     pending_path: Optional[Path] = None
     in_fence = False
@@ -138,11 +345,12 @@ def process_markdown_mode(
         nonlocal buf, pending_path
         if pending_path is None:
             return
-        status = write_file(
+        status, meta = write_or_patch_file(
             base_dir / pending_path, buf,
             create_missing=create_missing, dry_run=dry_run,
             encoding=encoding, verbose=verbose,
         )
+        # existing counters (written/created/updated/etc.)
         if status.startswith("dry-"):
             stats["written"] += 1
             if status == "dry-create": stats["dry_created"] += 1
@@ -155,6 +363,14 @@ def process_markdown_mode(
             stats["skipped_missing"] += 1
         elif status == "error":
             stats["errors"] += 1
+
+        # NEW: diff aggregation
+        if meta.get("is_diff"):
+            stats["diff_files"] += 1
+            stats["diff_hunks"] += meta.get("hunks", 0)
+            stats["diff_applied"] += meta.get("applied", 0)
+            stats["diff_failed"] += meta.get("failed", 0)
+
         buf = []
         pending_path = None
 
@@ -227,6 +443,8 @@ def process_plain_mode(
     stats = {
         "headers": 0, "written": 0, "created": 0, "updated": 0,
         "dry_created": 0, "dry_updated": 0, "skipped_missing": 0, "errors": 0,
+        # new:
+        "diff_files": 0, "diff_hunks": 0, "diff_applied": 0, "diff_failed": 0,
     }
 
     current_path: Optional[Path] = None
@@ -235,11 +453,12 @@ def process_plain_mode(
     def flush_current():
         nonlocal buf, current_path
         if current_path is None: return
-        status = write_file(
+        status, meta = write_or_patch_file(
             base_dir / current_path, buf,
             create_missing=create_missing, dry_run=dry_run,
             encoding=encoding, verbose=verbose,
         )
+        # existing counters...
         if status.startswith("dry-"):
             stats["written"] += 1
             if status == "dry-create": stats["dry_created"] += 1
@@ -252,6 +471,13 @@ def process_plain_mode(
             stats["skipped_missing"] += 1
         elif status == "error":
             stats["errors"] += 1
+
+        # NEW: diff aggregation
+        if meta.get("is_diff"):
+            stats["diff_files"] += 1
+            stats["diff_hunks"] += meta.get("hunks", 0)
+            stats["diff_applied"] += meta.get("applied", 0)
+            stats["diff_failed"] += meta.get("failed", 0)
         buf = []
         current_path = None
 
@@ -332,11 +558,13 @@ def main() -> None:
             dry_run=args.dry_run,
             verbose=args.verbose,
         )
-
-    print("\n=== Summary ===")
-    for k in ("headers", "written", "created", "updated", "dry_created", "dry_updated",
-              "skipped_missing", "errors"):
-        print(f"{k:16}: {stats.get(k, 0)}")
+    # Show diff summary if any diffs were seen
+    if stats.get("diff_hunks", 0) > 0 or stats.get("diff_files", 0) > 0:
+        print("\n--- Diff summary ---")
+        print(f"{'diff_files':16}: {stats.get('diff_files', 0)}")
+        print(f"{'diff_hunks':16}: {stats.get('diff_hunks', 0)}")
+        print(f"{'diff_applied':16}: {stats.get('diff_applied', 0)}")
+        print(f"{'diff_failed':16}: {stats.get('diff_failed', 0)}")
 
     if stats["errors"] > 0:
         raise SystemExit(2)

@@ -1,0 +1,98 @@
+envs/core/generation.py
+@@
+-def has_path(grid: np.ndarray, start: Tuple[int, int], goal: Tuple[int, int]) -> bool:
+-    """BFS to verify a free path (non-WALL) exists from start to goal."""
++def has_path(grid: np.ndarray, start: Tuple[int, int], goal: Tuple[int, int]) -> bool:
++    """Check reachability with BFS on non-wall cells.
++
++    Args:
++      grid: 2D tile map where walls are marked with WALL (1).
++      start: (y, x) start cell.
++      goal: (y, x) goal cell.
++
++    Returns:
++      True if a path of 4-neighbor moves exists from start to goal.
++    """
+@@
+-def generate_level(rng: np.random.Generator, H: int, W: int, wall_density: float = 0.10) -> Dict:
+-    """M1: random walls with guaranteed S→G path. Start=(0,0), Goal=(H-1,W-1)."""
++def generate_level(rng: np.random.Generator, H: int, W: int, wall_density: float = 0.10) -> Dict:
++    """Create a random map with walls and a guaranteed path from start to goal.
++
++    Start is (0, 0) and goal is (H-1, W-1). If the sampled map is not traversable,
++    we resample (with an upper bound) until reachable.
++
++    Args:
++      rng: Seeded NumPy generator.
++      H: Grid height.
++      W: Grid width.
++      wall_density: Probability of placing a wall on a tile.
++
++    Returns:
++      Level dict: {'grid', 'agent_pos', 'goal_pos'}.
++    """
+
+envs/core/mechanics.py
+@@
+-def in_bounds(y: int, x: int, H: int, W: int) -> bool:
+-    return 0 <= y < H and 0 <= x < W
++def in_bounds(y: int, x: int, H: int, W: int) -> bool:
++    """Return True if (y, x) lies within [0..H)×[0..W)."""
++    return 0 <= y < H and 0 <= x < W
+@@
+-def step_transition(state: Dict, action: int, rng: np.random.Generator, cfg: dict):
+-    """Pure transition: (next_state, terminated, truncated). M1: walls block movement."""
++def step_transition(state: Dict, action: int, rng: np.random.Generator, cfg: dict):
++    """Apply one environment step with wall/bounds blocking.
++
++    Args:
++      state: Previous state dict.
++      action: Discrete action (UP/DOWN/LEFT/RIGHT/WAIT).
++      rng: Seeded NumPy generator (reserved for stochastic dynamics).
++      cfg: Env configuration dictionary.
++
++    Returns:
++      Tuple of (next_state, terminated, truncated).
++    """
+
+envs/core/rewards.py
+@@
+-def compute_reward(prev_state: Dict, action: int, next_state: Dict, cfg: dict) -> float:
+-    w = cfg.get("reward_weights", {})
++def compute_reward(prev_state: Dict, action: int, next_state: Dict, cfg: dict) -> float:
++    """Compute scalar reward for the transition prev_state --action--> next_state.
++
++    Uses weights in cfg['reward_weights'] with keys:
++      - 'step_penalty' (default -0.01)
++      - 'bump' (default 0.0)
++      - 'goal' (default +1.0)
++    """
++    w = cfg.get("reward_weights", {})
+@@
+-def make_annealer(total_steps: int, final_scale: float = 0.0):
+-    def f(step: int):
++def make_annealer(total_steps: int, final_scale: float = 0.0):
++    """Return a shaping scale schedule f(step) in [final_scale..1]."""
++    def f(step: int):
+
+envs/my_game_env.py (just brief docs)
+@@
+-class GridMinerEnv(gym.Env):
++class GridMinerEnv(gym.Env):
++    """Gymnasium-compatible 2D grid env (M1: walls + reachability).
++
++    Observation (H, W, 3): one-hot channels for [agent, goal, walls].
++    Action space: Discrete(5) → [UP, DOWN, LEFT, RIGHT, WAIT].
++    """
+@@
+-    def reset(self, *, seed=None, options=None):
++    def reset(self, *, seed=None, options=None):
++        """Start a new episode; returns (observation, info)."""
+@@
+-    def step(self, action):
++    def step(self, action):
++        """Apply one action; returns (obs, reward, terminated, truncated, info)."""
+@@
+-    def _obs(self, s):
++    def _obs(self, s):
++        """Build observation tensor from state (agent, goal, walls)."""

@@ -10,7 +10,7 @@ def build_env(n_envs=4, **env_cfg):
     env_id = register_env()
     # quick single-env check
     tmp = gym.make(env_id, **env_cfg)
-    check_env(tmp, warn=False)
+    check_env(tmp, warn=True)
     tmp.close()
     return make_vec_env(env_id, n_envs=n_envs, env_kwargs=env_cfg)
 

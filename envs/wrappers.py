@@ -17,29 +17,3 @@ class ChannelFirstWrapper(gym.ObservationWrapper):
 
     def observation(self, obs: np.ndarray) -> np.ndarray:
         return np.transpose(obs, (2, 0, 1))
-```python
-import gymnasium as gym
-
-class IdentityWrapper(gym.Wrapper):
-    def __init__(self, env):
-        super().__init__(env)
-````
-
----
-
-## envs/registry.py
-
-```python
-import gymnasium as gym
-from .my_game_env import GridMinerEnv
-
-ENV_ID = "GridMiner-v0"
-
-
-def register_env():
-    # idempotent register
-    try:
-        gym.spec(ENV_ID)
-    except gym.error.Error:
-        gym.register(ENV_ID, entry_point=lambda **cfg: GridMinerEnv(config=cfg))
-    return ENV_ID
